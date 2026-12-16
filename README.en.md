@@ -2,7 +2,9 @@
 
 # Liangxu Auto Monitor
 
-When a slot opens, your phone rings first and your accounts join the pool on their own
+A Chrome extension for Liangxu slot monitoring and automatic account submission
+
+Checks the official API every 5 seconds · Loud phone alerts when slots open · Queued accounts submitted automatically
 
 [中文](README.md) | [English](README.en.md)
 
@@ -10,51 +12,56 @@ When a slot opens, your phone rings first and your accounts join the pool on the
 
 ---
 
-## What is this
+## Introduction
 
-Slots on Liangxu open for only a few minutes at a time. Sitting in front of your computer refreshing the page is exhausting, and third-party monitor pages often lag or report wrong numbers. By the time you notice, the slots are gone.
+Slots on Liangxu open for only a short time, and manual refreshing rarely catches them. Third-party monitor pages also lag or report stale data. This extension calls the official Liangxu API directly, alerts your phone through Bark the moment slots open, and can submit queued accounts one by one automatically.
 
-So I built this extension. It talks directly to the official Liangxu API and checks every 5 seconds. When a slot opens, your desktop pops a notification, your phone rings loudly through Bark, and the accounts you queued up get submitted one by one automatically. Log in once in the morning and forget about it.
+## Preview
+
+<div align="center">
+<img src="assets/preview.svg" width="420" alt="Extension preview">
+</div>
+
+The status bar turns green when slots open, with queue and log at a glance.
 
 ## Features
 
-- Checks slots every 5 seconds via the official API, no third-party monitor needed
-- Loud Bark alert on your phone when slots open, works even on silent
-- Queue multiple accounts, one JSON per line, submitted one at a time with result confirmation
-- Token auto-renewal, log in once and it works all day
-- Pauses immediately on failure, never retries on its own, no duplicate submissions
-- Set a minimum slot threshold so tiny openings do not bother you
-- Duplicate emails are removed automatically
-- Full log of submissions and results, emails masked
+- **Real-time monitoring**: checks the official API every 5 seconds, no third-party monitor needed
+- **Phone alerts**: Bark critical alerts ring even when your phone is on silent
+- **Automatic submission**: queued accounts are submitted one at a time, each confirmed before the next
+- **Token auto-renewal**: log in once and it works all day
+- **No duplicate submissions**: pauses immediately on failure or unclear results, never retries on its own
+- **Flexible settings**: minimum slot threshold and automatic email deduplication
+- **Run log**: every submission and result is recorded with masked emails
 
-## Is my data safe
+## Privacy
 
-Yes. Your data stays on your own computer.
+All data stays local. Your account queue, token, and password live only in the current Chrome session and are cleared when the browser closes. Nothing is written to disk. The extension only connects to the official Liangxu API and Bark. There is no author server and no data collection. The code is fully open source and open to audit.
 
-Your account queue, token, and password live only in the current Chrome session and are cleared when you close the browser. Nothing is written to disk. The extension only connects to Liangxu and Bark. There is no author server and nothing is collected. The code is fully open source, read it yourself if you like.
-
-## Install
+## Quick Start
 
 1. Download this repo and unzip it to a permanent folder
-2. Open `chrome://extensions/` in Chrome and turn on Developer mode
+2. Open `chrome://extensions/` in Chrome and enable Developer mode
 3. Click Load unpacked and select the unzipped folder
 4. Log in to the Liangxu dashboard in Chrome
 
 ## Usage
 
-Monitor only: enter your Bark key, tap Test alert to confirm your phone rings, then start monitoring.
+**Monitor only**: enter your Bark key, test the alert, then start monitoring.
 
-Auto submit: enter your Liangxu username and password, click Log in and get token. Paste your accounts one JSON per line, save the queue, enable auto submit, and start monitoring.
+**Auto submit**: enter your Liangxu username and password, click Log in and get token, paste accounts one JSON per line, enable auto submit, and start monitoring.
 
 ```json
 {"email":"a@gmail.com","refresh_token":"..."}
 {"email":"b@gmail.com","refresh_token":"..."}
 ```
 
-## Heads up
+## Notes
 
-Your computer and Chrome need to stay on. First run monitor-only to check accuracy, then try auto submit with one account before queueing many. Use at your own risk and follow the platform rules.
+- Keep your computer and Chrome running while monitoring
+- Test with monitor-only mode first, then try auto submit with a single account
+- Follow the platform rules and use at your own risk
 
 ## License
 
-MIT. Fork away.
+MIT. Forks and contributions are welcome.
