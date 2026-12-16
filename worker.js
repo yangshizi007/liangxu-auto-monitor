@@ -9,6 +9,10 @@ let failStreak = 0;
 let backoffUntil = 0;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function emailHash(email) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(email.toLowerCase()));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+}
 const mask = email => {
   const [a, b] = String(email || '').split('@');
   return (a ? a.slice(0, 3) + '***' : '***') + (b ? '@' + b : '');
@@ -122,8 +126,8 @@ async function submitOne(channel, account) {
     await alertAll('自动上号暂停', channel.name + '找不到唯一匹配批次，请打开插件核对');
     return;
   }
-  const submittedEmails = (await chrome.storage.local.get(['submittedEmails'])).submittedEmails || [];
-  if (submittedEmails.includes(account.email)) return;
+  const submittedHashes = (await chrome.storage.local.get(['submittedHashes'])).submittedHashes || [];
+  if (submittedHashes.includes(await emailHash(account.email))) return;
   const pending = (await chrome.storage.session.get(['pendingSubmit'])).pendingSubmit;
   if (pending && pending.email === account.email) {
     await addLog(mask(account.email) + '已有未确认的提交记录，先核对工作台，已暂停避免重复提交');
@@ -149,9 +153,10 @@ async function submitOne(channel, account) {
   const item = job.item || job;
   const jobId = item.jobId;
   // 平台已受理就算提交成功，立刻提交下一个；入池结果后台慢慢查，不挡队列
-  const doneEmails = (await chrome.storage.local.get(['submittedEmails'])).submittedEmails || [];
-  if (!doneEmails.includes(account.email)) doneEmails.push(account.email);
-  await chrome.storage.local.set({ submittedEmails: doneEmails.slice(-1000) });
+  const doneHashes = (await chrome.storage.local.get(['submittedHashes'])).submittedHashes || [];
+  const h = await emailHash(account.email);
+  if (!doneHashes.includes(h)) doneHashes.push(h);
+  await chrome.storage.local.set({ submittedHashes: doneHashes.slice(-1000) });
   const s2 = await session();
   const q = (s2.queue || []).filter(a => a.email !== account.email);
   await chrome.storage.session.set({ queue: q });
@@ -182,7 +187,10 @@ async function trackJob(apiToken, jobId, email) {
     await addLog(mask(email) + '入池成功');
     await alertAll('上号成功', mask(email) + '已入池');
   } else if (state) {
-    await addLog(mask(email) + '入池结果为' + state + '，请核对工作台');
+    const hashes = (await chrome.storage.local.get(['submittedHashes'])).submittedHashes || [];
+    const hh = await emailHash(email);
+    await chrome.storage.local.set({ submittedHashes: hashes.filter(x => x !== hh) });
+    await addLog(mask(email) + '入池结果为' + state + '，已解除去重，可重新提交');
     await alertAll('入池结果异常', mask(email) + '结果为' + state + '，请核对工作台');
   }
 }
@@ -212,10 +220,9 @@ async function recordHistory(channels) {
   const { history = [] } = await chrome.storage.local.get(['history']);
   const now = Date.now();
   const lastRec = history[history.length - 1];
-  const rec = { at: now, stations: channels.map(c => ({ name: c.name, gap: c.gap, open: c.open })) };
-  if (lastRec && now - lastRec.at < 60000 &&
-      JSON.stringify(lastRec.stations) === JSON.stringify(rec.stations)) {
-    lastRec.at = now;
+  const rec = { at: now, lastSeen: now, stations: channels.map(c => ({ name: c.name, gap: c.gap, open: c.open })) };
+  if (lastRec && JSON.stringify(lastRec.stations) === JSON.stringify(rec.stations)) {
+    lastRec.lastSeen = now;
   } else {
     history.push(rec);
   }
@@ -266,10 +273,22 @@ async function check() {
 
   if (settings.autoSubmit && open.length && queue.length && !submitting) {
     submitting = true;
-    // 一次上一个，平台返回上号完成就自动上下一个，不等入池结果，你给多少上多少
+    // 一次上一个，提示完成自动下一个；每个提交前重查开关和最新缺口，关了或满了立刻停
     (async () => {
       for (const account of queue) {
-        await submitOne(open[0], account).catch(() => {});
+        const cur = await local();
+        if (!cur.enabled || !cur.autoSubmit) {
+          await addLog('已停止自动提交，剩余账号留在队列');
+          break;
+        }
+        let fresh;
+        try { fresh = await fetchChannels(); } catch (e) { break; }
+        const ch = fresh.find(c => c.name === open[0].name);
+        if (!ch || !ch.open || ch.gap < 1) {
+          await addLog('缺口已满，停止上号，剩余账号留在队列等下次开放');
+          break;
+        }
+        await submitOne(ch, account).catch(() => {});
       }
     })().finally(() => { submitting = false; });
   }
