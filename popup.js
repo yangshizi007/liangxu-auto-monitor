@@ -27,19 +27,42 @@ async function saveSettings() {
   await chrome.storage.local.set({
     barkKey: keyEl.value.trim(),
     autoSubmit: autoEl.checked,
-    minGap: Math.max(1, Number(minGapEl.value) || 1)
+    minGap: Math.max(1, Number(minGapEl.value) || 1),
+    barkEnabled: $('barkEnabled').checked,
+    intervalSec: Number($('intervalSec').value) || 5,
+    selectedStations: [...document.querySelectorAll('#stations input:checked')].map(el => el.value)
   });
   await chrome.storage.session.set({ apiToken: tokenEl.value.trim() });
 }
 
 async function refresh() {
-  const s = await chrome.storage.local.get(['barkKey', 'enabled', 'status', 'autoSubmit', 'minGap', 'log']);
+  const s = await chrome.storage.local.get(['barkKey', 'enabled', 'status', 'autoSubmit', 'minGap', 'log', 'barkEnabled', 'intervalSec', 'selectedStations']);
   const ses = await chrome.storage.session.get(['apiToken', 'queue']);
   if (document.activeElement !== keyEl) keyEl.value = s.barkKey || '';
   if (document.activeElement !== tokenEl) tokenEl.value = ses.apiToken || '';
   if (document.activeElement !== autoEl) autoEl.checked = s.autoSubmit === true;
   if (document.activeElement !== minGapEl) minGapEl.value = s.minGap || 1;
   toggleEl.textContent = s.enabled ? '停止监测' : '开始监测';
+  if (document.activeElement !== $('barkEnabled')) $('barkEnabled').checked = s.barkEnabled !== false;
+  if (document.activeElement !== $('intervalSec')) $('intervalSec').value = String(s.intervalSec || 5);
+  const chans = (s.status && s.status.channels) || [];
+  const box = $('stations');
+  const sig = chans.map(c => c.name).join('|');
+  if (box.dataset.sig !== sig) {
+    box.dataset.sig = sig;
+    box.innerHTML = chans.length ? '' : '<span style="font-size:12px;color:#9aa0a6">开始监测后自动列出全部站点</span>';
+    for (const c of chans) {
+      const lab = document.createElement('label');
+      lab.style.cssText = 'display:flex;align-items:center;gap:6px;margin:0;padding:7px 11px;border:1px solid #e5e6eb;border-radius:999px;font-size:13px;color:#3c4043;cursor:pointer';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.value = c.name;
+      cb.checked = (s.selectedStations || []).includes(c.name);
+      cb.style.cssText = 'width:16px;height:16px;accent-color:#e86610;margin:0';
+      cb.addEventListener('change', saveSettings);
+      lab.append(cb, document.createTextNode(c.name));
+      box.append(lab);
+    }
+  }
   const st = s.status;
   statusEl.textContent = st
     ? st.text + '（' + new Date(st.at).toLocaleTimeString('zh-CN', { hour12: false }) + '）'
@@ -104,7 +127,7 @@ if (clearBtn) clearBtn.addEventListener('click', async () => {
   await chrome.runtime.sendMessage({ type: 'clearLog' });
   refresh();
 });
-[autoEl, minGapEl].forEach(el => el.addEventListener('change', saveSettings));
+[autoEl, minGapEl, $('barkEnabled'), $('intervalSec')].forEach(el => el.addEventListener('change', saveSettings));
 
 refresh();
 setInterval(refresh, 2000);

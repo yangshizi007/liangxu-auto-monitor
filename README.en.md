@@ -31,6 +31,9 @@ The status bar turns green when slots open, with queue and log at a glance.
 - **Automatic submission**: queued accounts are submitted one at a time, each confirmed before the next
 - **Token auto-renewal**: log in once and it works all day
 - **No duplicate submissions**: pauses immediately on failure or unclear results, never retries on its own
+- **Station picker**: tick only the stations you want, or leave all unticked for every station
+- **Optional phone alerts**: Bark alerts can be turned off, desktop notifications only
+- **Check interval**: choose 3s, 5s, 10s, 15s, 30s, or 1 minute
 - **Flexible settings**: minimum slot threshold and automatic email deduplication
 - **Run log**: every submission and result is recorded with masked emails
 

@@ -13,7 +13,7 @@ const mask = email => {
 };
 
 async function local() {
-  return chrome.storage.local.get(['barkKey', 'enabled', 'autoSubmit', 'minGap', 'log']);
+  return chrome.storage.local.get(['barkKey', 'enabled', 'autoSubmit', 'minGap', 'log', 'intervalSec', 'barkEnabled', 'selectedStations']);
 }
 async function session() {
   return chrome.storage.session.get(['apiToken', 'queue', 'done']);
@@ -26,7 +26,8 @@ async function addLog(text) {
 }
 
 async function bark(title, body) {
-  const { barkKey } = await local();
+  const { barkKey, barkEnabled } = await local();
+  if (barkEnabled === false) return;
   if (!barkKey) return;
   try {
     await fetch('https://api.day.app/push', {
@@ -191,7 +192,9 @@ async function check() {
       text: e.message === 'login' ? '量序未登录或登录过期，先在Chrome里登录量序工作台' : '查询失败（' + e.message + '），自动重试中' });
     return;
   }
-  const open = channels.filter(c => c.open && c.gap >= minGap);
+  const selected = Array.isArray(settings.selectedStations) ? settings.selectedStations : [];
+  const open = channels.filter(c => c.open && c.gap >= minGap &&
+    (!selected.length || selected.includes(c.name)));
   const total = open.reduce((a, c) => a + c.gap, 0);
   const { queue = [] } = await session();
   await setStatus({ at: now, state: open.length ? 'open' : 'full', channels,
@@ -216,7 +219,9 @@ async function check() {
 async function loop() {
   if (!running) return;
   await check();
-  timer = setTimeout(loop, 5000);
+  const { intervalSec } = await local();
+  const sec = [3, 5, 10, 15, 30, 60].includes(Number(intervalSec)) ? Number(intervalSec) : 5;
+  timer = setTimeout(loop, sec * 1000);
 }
 function start() {
   if (running) return;

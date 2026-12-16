@@ -44,6 +44,14 @@ small{color:#80868b;line-height:1.65;display:block;margin-top:12px;font-size:11.
 <textarea id="queueText" placeholder='{"email":"a@gmail.com","refresh_token":"..."}
 {"email":"b@gmail.com","refresh_token":"..."}'></textarea>
 <div class="row"><input type="checkbox" id="autoSubmit"><span>缺口开放时自动提交队列，一次一个，确认结果再下一个</span></div>
+<label>监测站点 · 不勾表示全部站点</label>
+<div id="stations" style="display:flex;flex-wrap:wrap;gap:8px"></div>
+<div class="row"><input type="checkbox" id="barkEnabled" checked><span>Bark手机大声提醒（可关，只用桌面通知）</span></div>
+<label>检测间隔</label>
+<select id="intervalSec" style="width:100%;padding:11px 12px;border:1px solid #dadce0;border-radius:12px;background:#fff;font-size:13px">
+<option value="3">3秒</option><option value="5" selected>5秒</option><option value="10">10秒</option>
+<option value="15">15秒</option><option value="30">30秒</option><option value="60">1分钟</option>
+</select>
 <label>缺口至少多少个才提醒和提交</label>
 <input id="minGap" type="number" min="1" value="1">
 <div class="btns">
