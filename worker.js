@@ -122,6 +122,8 @@ async function submitOne(channel, account) {
     await alertAll('自动上号暂停', channel.name + '找不到唯一匹配批次，请打开插件核对');
     return;
   }
+  const submittedEmails = (await chrome.storage.local.get(['submittedEmails'])).submittedEmails || [];
+  if (submittedEmails.includes(account.email)) return;
   const pending = (await chrome.storage.session.get(['pendingSubmit'])).pendingSubmit;
   if (pending && pending.email === account.email) {
     await addLog(mask(account.email) + '已有未确认的提交记录，先核对工作台，已暂停避免重复提交');
@@ -147,10 +149,13 @@ async function submitOne(channel, account) {
   const item = job.item || job;
   const jobId = item.jobId;
   // 平台已受理就算提交成功，立刻提交下一个；入池结果后台慢慢查，不挡队列
-  await chrome.storage.session.remove('pendingSubmit');
+  const doneEmails = (await chrome.storage.local.get(['submittedEmails'])).submittedEmails || [];
+  if (!doneEmails.includes(account.email)) doneEmails.push(account.email);
+  await chrome.storage.local.set({ submittedEmails: doneEmails.slice(-1000) });
   const s2 = await session();
   const q = (s2.queue || []).filter(a => a.email !== account.email);
   await chrome.storage.session.set({ queue: q });
+  await chrome.storage.session.remove('pendingSubmit');
   await addLog(mask(account.email) + '已提交到' + channel.name + '，平台已受理，队列还剩' + q.length + '个');
   const rec = (await chrome.storage.local.get(['submitRecords'])).submitRecords || [];
   rec.unshift({ email: mask(account.email), channel: channel.name, at: Date.now(), state: 'submitted' });
@@ -206,7 +211,14 @@ async function renewTokenIfNeeded() {
 async function recordHistory(channels) {
   const { history = [] } = await chrome.storage.local.get(['history']);
   const now = Date.now();
-  history.push({ at: now, stations: channels.map(c => ({ name: c.name, gap: c.gap, open: c.open })) });
+  const lastRec = history[history.length - 1];
+  const rec = { at: now, stations: channels.map(c => ({ name: c.name, gap: c.gap, open: c.open })) };
+  if (lastRec && now - lastRec.at < 60000 &&
+      JSON.stringify(lastRec.stations) === JSON.stringify(rec.stations)) {
+    lastRec.at = now;
+  } else {
+    history.push(rec);
+  }
   const cutoff = now - 7 * 24 * 3600 * 1000;
   await chrome.storage.local.set({ history: history.filter(h => h.at >= cutoff).slice(-20000) });
 }

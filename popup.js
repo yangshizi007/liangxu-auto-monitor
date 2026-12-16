@@ -153,11 +153,21 @@ function computeStats(hist) {
     if (!isOpen && prevOpen && cur) { cur.end = r.at; last = cur; cur = null; }
     prevOpen = isOpen;
   }
+  const perStation = {};
+  const prevByStation = {};
+  for (const r of hist) {
+    if (r.at < dayStart.getTime()) continue;
+    for (const s of r.stations) {
+      if (s.open && !prevByStation[s.name]) perStation[s.name] = (perStation[s.name] || 0) + 1;
+      prevByStation[s.name] = s.open;
+    }
+  }
+  const stationLine = Object.entries(perStation).map(([n, c]) => n + '今日开放' + c + '次').join('，');
   const fmt = t => new Date(t).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
-  if (cur) return '缺口记录：现在正开放，' + fmt(cur.start) + '开始，最大缺' + cur.maxGap + '个；今日开放' + opensToday + '次';
+  if (cur) return '缺口记录：现在正开放，' + fmt(cur.start) + '开始，最大缺' + cur.maxGap + '个；今日开放' + opensToday + '次' + (stationLine ? '\n' + stationLine : '');
   if (!last) return '缺口记录：还没等到开放；今日开放0次';
   const mins = Math.max(1, Math.round((last.end - last.start) / 60000));
-  return '缺口记录：上次开放' + fmt(last.start) + '，缺' + last.maxGap + '个，持续约' + mins + '分钟结束；今日开放' + opensToday + '次';
+  return '缺口记录：上次开放' + fmt(last.start) + '，缺' + last.maxGap + '个，持续约' + mins + '分钟结束；今日开放' + opensToday + '次' + (stationLine ? '\n' + stationLine : '');
 }
 
 
