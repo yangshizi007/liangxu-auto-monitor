@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="784" height="322" viewBox="0 0 784 322">
+<rect width="784" height="322" fill="#f7f7f5"/>
+<rect x="40" y="36" width="704" height="250" rx="28" fill="#ffffff" stroke="#e8e6e1" stroke-width="2"/>
+<rect x="72" y="66" width="14" height="40" rx="7" fill="#e86610"/>
+<text x="104" y="96" font-family="sans-serif" font-size="29" font-weight="700" fill="#1d2129">多账号排队自动上号</text>
+<text x="72" y="150" font-family="sans-serif" font-size="23" fill="#4e5969">一行一个JSON粘贴保存，输入框自动清空</text><text x="72" y="194" font-family="sans-serif" font-size="23" fill="#4e5969">缺口开放一次提交一个，确认入池再下一个</text><text x="72" y="238" font-family="sans-serif" font-size="23" fill="#4e5969">失败立刻暂停，绝不自动重试，不重复上号</text>
+</svg>

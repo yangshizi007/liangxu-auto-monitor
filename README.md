@@ -52,6 +52,32 @@
 - **间隔可选**：检测间隔可选3秒、5秒、10秒、15秒、30秒、1分钟
 - **灵活设置**：可设置缺口门槛，重复邮箱自动去重
 - **运行日志**：记录每次提交与入池结果，邮箱自动打码
+- **缺口记录**：显示上次开放时间、缺口大小、持续多久、今日开放次数
+- **异常退避**：网络异常自动指数退避重试，连续失败5次手机提醒
+- **防重复提交**：提交前落盘记录，后台重启也不会重复提交同一账号
+- **监测不中断**：自动提交在后台进行，不阻塞缺口监测
+
+## 功能图解
+
+<div align="center">
+<img src="assets/feature-alert.svg" width="560" alt="Bark手机提醒">
+</div>
+
+<div align="center">
+<img src="assets/feature-queue.svg" width="560" alt="多账号排队自动上号">
+</div>
+
+<div align="center">
+<img src="assets/feature-token.svg" width="560" alt="Token自动续期">
+</div>
+
+<div align="center">
+<img src="assets/feature-history.svg" width="560" alt="缺口记录">
+</div>
+
+<div align="center">
+<img src="assets/feature-privacy.svg" width="560" alt="数据只存本地">
+</div>
 
 ## 隐私说明
 

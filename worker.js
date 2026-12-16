@@ -5,6 +5,8 @@ let timer = null;
 let lastOpen = new Set();
 let lastNotifyAt = 0;
 let submitting = false;
+let failStreak = 0;
+let backoffUntil = 0;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const mask = email => {
@@ -117,7 +119,14 @@ async function submitOne(channel) {
     await alertAll('自动上号暂停', channel.name + '找不到唯一匹配批次，请打开插件核对');
     return;
   }
+  const pending = (await chrome.storage.session.get(['pendingSubmit'])).pendingSubmit;
+  if (pending && pending.email === account.email) {
+    await addLog(mask(account.email) + '已有未确认的提交记录，先核对工作台，已暂停避免重复提交');
+    await chrome.storage.local.set({ autoSubmit: false });
+    return;
+  }
   const clientSubmissionId = 'lx-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  await chrome.storage.session.set({ pendingSubmit: { email: account.email, clientSubmissionId, at: Date.now() } });
   let job;
   try {
     job = await api('/intake/jobs', apiToken, {
@@ -145,6 +154,7 @@ async function submitOne(channel) {
       if (it.verificationUrl) { state = 'verify'; break; }
     } catch (e) { break; }
   }
+  await chrome.storage.session.remove('pendingSubmit');
   const s2 = await session();
   const q = (s2.queue || []).filter(a => a.email !== account.email);
   const d = [...(s2.done || []), { email: mask(account.email), state, at: Date.now(), channel: channel.name }];
@@ -180,7 +190,16 @@ async function renewTokenIfNeeded() {
   }
 }
 
+async function recordHistory(channels) {
+  const { history = [] } = await chrome.storage.local.get(['history']);
+  const now = Date.now();
+  history.push({ at: now, stations: channels.map(c => ({ name: c.name, gap: c.gap, open: c.open })) });
+  const cutoff = now - 7 * 24 * 3600 * 1000;
+  await chrome.storage.local.set({ history: history.filter(h => h.at >= cutoff).slice(-20000) });
+}
+
 async function check() {
+  if (Date.now() < backoffUntil) return;
   await renewTokenIfNeeded();
   const now = Date.now();
   const settings = await local();
@@ -188,10 +207,20 @@ async function check() {
   let channels;
   try { channels = await fetchChannels(); }
   catch (e) {
+    failStreak += 1;
+    const waitSec = Math.min(300, 5 * Math.pow(2, Math.min(failStreak, 6)));
+    backoffUntil = Date.now() + waitSec * 1000;
     await setStatus({ at: now, state: 'error', channels: [],
-      text: e.message === 'login' ? '量序未登录或登录过期，先在Chrome里登录量序工作台' : '查询失败（' + e.message + '），自动重试中' });
+      text: e.message === 'login' ? '量序未登录或登录过期，先在Chrome里登录量序工作台'
+        : '查询失败（' + e.message + '），' + waitSec + '秒后重试，连续失败' + failStreak + '次' });
+    if (failStreak === 5) {
+      await addLog('连续查询失败5次，请检查网络和量序登录状态');
+      await alertAll('监测异常', '量序缺口连续查询失败5次，请检查电脑网络和量序登录状态');
+    }
     return;
   }
+  failStreak = 0;
+  await recordHistory(channels);
   const selected = Array.isArray(settings.selectedStations) ? settings.selectedStations : [];
   const open = channels.filter(c => c.open && c.gap >= minGap &&
     (!selected.length || selected.includes(c.name)));
@@ -212,7 +241,8 @@ async function check() {
 
   if (settings.autoSubmit && open.length && queue.length && !submitting) {
     submitting = true;
-    try { await submitOne(open[0]); } finally { submitting = false; }
+    // 不阻塞监测循环，提交在后台跑，缺口监测照常进行
+    submitOne(open[0]).catch(() => {}).finally(() => { submitting = false; });
   }
 }
 

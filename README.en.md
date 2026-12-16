@@ -52,6 +52,32 @@ Station picker, Bark alert toggle, and check interval are all in the settings ar
 - **Check interval**: choose 3s, 5s, 10s, 15s, 30s, or 1 minute
 - **Flexible settings**: minimum slot threshold and automatic email deduplication
 - **Run log**: every submission and result is recorded with masked emails
+- **Slot record**: last opening time, slot count, duration, and openings today
+- **Network backoff**: exponential retry on failures, phone alert after 5 consecutive failures
+- **Duplicate guard**: submissions are recorded before sending, safe across background restarts
+- **Non-blocking**: auto submission runs in the background without pausing monitoring
+
+## Feature Tour
+
+<div align="center">
+<img src="assets/feature-alert.svg" width="560" alt="Bark phone alerts">
+</div>
+
+<div align="center">
+<img src="assets/feature-queue.svg" width="560" alt="Queued auto submission">
+</div>
+
+<div align="center">
+<img src="assets/feature-token.svg" width="560" alt="Token auto-renewal">
+</div>
+
+<div align="center">
+<img src="assets/feature-history.svg" width="560" alt="Slot record">
+</div>
+
+<div align="center">
+<img src="assets/feature-privacy.svg" width="560" alt="Local-only data">
+</div>
 
 ## Privacy
 

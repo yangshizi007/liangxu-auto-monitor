@@ -69,6 +69,8 @@ async function refresh() {
     : '还没开始监测';
   statusEl.className = st && st.state === 'open' ? 'open' : st && st.state === 'full' ? 'full' : '';
   const q = ses.queue || [];
+  const hist = (await chrome.storage.local.get(['history'])).history || [];
+  $('stats').textContent = computeStats(hist);
   logEl.textContent = '队列剩余' + q.length + '个\n' +
     (s.log || []).map(l => new Date(l.at).toLocaleTimeString('zh-CN', { hour12: false }) + ' ' + l.text).join('\n');
 }
@@ -131,3 +133,28 @@ if (clearBtn) clearBtn.addEventListener('click', async () => {
 
 refresh();
 setInterval(refresh, 2000);
+
+
+
+function computeStats(hist) {
+  if (!hist.length) return '缺口记录：开始监测后自动记录上次开放时间和缺口大小';
+  const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+  let opensToday = 0, prevOpen = false;
+  let last = null, cur = null;
+  for (const r of hist) {
+    const total = r.stations.reduce((a, s) => a + (s.open ? s.gap : 0), 0);
+    const isOpen = total > 0;
+    if (isOpen && !prevOpen) {
+      if (r.at >= dayStart.getTime()) opensToday += 1;
+      cur = { start: r.at, maxGap: total, end: null };
+    }
+    if (isOpen && cur) cur.maxGap = Math.max(cur.maxGap, total);
+    if (!isOpen && prevOpen && cur) { cur.end = r.at; last = cur; cur = null; }
+    prevOpen = isOpen;
+  }
+  const fmt = t => new Date(t).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  if (cur) return '缺口记录：现在正开放，' + fmt(cur.start) + '开始，最大缺' + cur.maxGap + '个；今日开放' + opensToday + '次';
+  if (!last) return '缺口记录：还没等到开放；今日开放0次';
+  const mins = Math.max(1, Math.round((last.end - last.start) / 60000));
+  return '缺口记录：上次开放' + fmt(last.start) + '，缺' + last.maxGap + '个，持续约' + mins + '分钟结束；今日开放' + opensToday + '次';
+}
