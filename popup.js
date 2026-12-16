@@ -1,0 +1,110 @@
+const $ = id => document.getElementById(id);
+const statusEl = $('status'), keyEl = $('barkKey'), tokenEl = $('apiToken'),
+      queueEl = $('queueText'), autoEl = $('autoSubmit'), minGapEl = $('minGap'),
+      toggleEl = $('toggle'), logEl = $('log');
+
+function parseQueue(text) {
+  text = text.trim();
+  if (!text) return [];
+  let items = [];
+  try {
+    const parsed = JSON.parse(text);
+    items = Array.isArray(parsed) ? parsed : [parsed];
+  } catch (e) {
+    items = text.split(/\n+/).map(line => line.trim()).filter(Boolean).map(line => JSON.parse(line));
+  }
+  const seen = new Set();
+  return items.filter(a => {
+    if (!a || typeof a.email !== 'string' || typeof a.refresh_token !== 'string') return false;
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a.email) || !a.refresh_token.trim()) return false;
+    if (seen.has(a.email)) return false;
+    seen.add(a.email);
+    return true;
+  }).map(a => ({ email: a.email, refresh_token: a.refresh_token.trim() }));
+}
+
+async function saveSettings() {
+  await chrome.storage.local.set({
+    barkKey: keyEl.value.trim(),
+    autoSubmit: autoEl.checked,
+    minGap: Math.max(1, Number(minGapEl.value) || 1)
+  });
+  await chrome.storage.session.set({ apiToken: tokenEl.value.trim() });
+}
+
+async function refresh() {
+  const s = await chrome.storage.local.get(['barkKey', 'enabled', 'status', 'autoSubmit', 'minGap', 'log']);
+  const ses = await chrome.storage.session.get(['apiToken', 'queue']);
+  if (document.activeElement !== keyEl) keyEl.value = s.barkKey || '';
+  if (document.activeElement !== tokenEl) tokenEl.value = ses.apiToken || '';
+  if (document.activeElement !== autoEl) autoEl.checked = s.autoSubmit === true;
+  if (document.activeElement !== minGapEl) minGapEl.value = s.minGap || 1;
+  toggleEl.textContent = s.enabled ? '停止监测' : '开始监测';
+  const st = s.status;
+  statusEl.textContent = st
+    ? st.text + '（' + new Date(st.at).toLocaleTimeString('zh-CN', { hour12: false }) + '）'
+    : '还没开始监测';
+  statusEl.className = st && st.state === 'open' ? 'open' : '';
+  const q = ses.queue || [];
+  logEl.textContent = '队列剩余' + q.length + '个\n' +
+    (s.log || []).map(l => new Date(l.at).toLocaleTimeString('zh-CN', { hour12: false }) + ' ' + l.text).join('\n');
+}
+
+toggleEl.addEventListener('click', async () => {
+  await saveSettings();
+  const s = await chrome.storage.local.get(['enabled']);
+  await chrome.runtime.sendMessage({ type: s.enabled ? 'stop' : 'start' });
+  setTimeout(refresh, 600);
+});
+
+$('saveQueue').addEventListener('click', async () => {
+  await saveSettings();
+  try {
+    const queue = parseQueue(queueEl.value);
+    await chrome.storage.session.set({ queue });
+    queueEl.value = '';
+    alert('队列已保存' + queue.length + '个账号，输入框已清空。关浏览器后队列自动清除。');
+  } catch (e) {
+    alert('JSON格式不对，检查每一行是不是完整的{"email":"...","refresh_token":"..."}');
+  }
+  refresh();
+});
+
+$('getToken').addEventListener('click', async () => {
+  const username = $('lxUser').value.trim();
+  const password = $('lxPass').value;
+  if (!username || !password) { alert('先填量序用户名和密码'); return; }
+  $('getToken').textContent = '登录中';
+  try {
+    const res = await fetch('https://agy.bykey.ai/open/v1/auth/token', {
+      method: 'POST', credentials: 'include', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ username, password })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.access_token) throw new Error('登录失败，检查用户名密码，或先在网页登录量序过验证');
+    tokenEl.value = data.access_token;
+    const expiresAt = Date.now() + Math.min(3600, Number(data.expires_in) || 3600) * 1000;
+    await chrome.storage.session.set({ apiToken: data.access_token, tokenExpiresAt: expiresAt, lxCred: { username, password } });
+    alert('Token已获取，自动续期已开。插件会在过期前自动重新登录换新Token，从早到晚不用你管。密码只存在本次Chrome会话，关浏览器自动清除。');
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    $('lxPass').value = '';
+    $('getToken').textContent = '登录并获取Token';
+  }
+});
+
+$('test').addEventListener('click', async () => {
+  await saveSettings();
+  await chrome.runtime.sendMessage({ type: 'testBark' });
+});
+const clearBtn = $('clearLog');
+if (clearBtn) clearBtn.addEventListener('click', async () => {
+  await chrome.runtime.sendMessage({ type: 'clearLog' });
+  refresh();
+});
+[autoEl, minGapEl].forEach(el => el.addEventListener('change', saveSettings));
+
+refresh();
+setInterval(refresh, 2000);

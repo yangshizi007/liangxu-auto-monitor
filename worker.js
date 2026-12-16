@@ -1,0 +1,250 @@
+const CHANNELS_URL = 'https://agy.bykey.ai/api/intake/options';
+const OPEN_BASE = 'https://agy.bykey.ai/open/v1';
+let running = false;
+let timer = null;
+let lastOpen = new Set();
+let lastNotifyAt = 0;
+let submitting = false;
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const mask = email => {
+  const [a, b] = String(email || '').split('@');
+  return (a ? a.slice(0, 3) + '***' : '***') + (b ? '@' + b : '');
+};
+
+async function local() {
+  return chrome.storage.local.get(['barkKey', 'enabled', 'autoSubmit', 'minGap', 'log']);
+}
+async function session() {
+  return chrome.storage.session.get(['apiToken', 'queue', 'done']);
+}
+async function setStatus(status) { await chrome.storage.local.set({ status }); }
+async function addLog(text) {
+  const { log = [] } = await local();
+  log.unshift({ at: Date.now(), text });
+  await chrome.storage.local.set({ log: log.slice(0, 100) });
+}
+
+async function bark(title, body) {
+  const { barkKey } = await local();
+  if (!barkKey) return;
+  try {
+    await fetch('https://api.day.app/push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({ device_key: barkKey, title, body, level: 'critical', volume: 10, sound: 'alarm', call: 1, group: 'AGY' })
+    });
+  } catch (e) {}
+}
+function desktop(title, body) {
+  chrome.notifications.create({
+    type: 'basic',
+    iconUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+    title, message: body, priority: 2
+  });
+}
+async function alertAll(title, body) { desktop(title, body); await bark(title, body); }
+
+async function fetchChannels() {
+  const res = await fetch(CHANNELS_URL, {
+    method: 'GET', credentials: 'include', cache: 'no-store', headers: { Accept: 'application/json' }
+  });
+  if (res.status === 401 || res.status === 403) throw new Error('login');
+  if (!res.ok) throw new Error('http' + res.status);
+  const body = await res.json();
+  return (body.channels || []).map(c => ({
+    key: c.channelKey, name: c.channelName,
+    gap: typeof c.gap === 'number' ? c.gap : 0,
+    open: c.accepting === true && c.canCreate === true && c.gap > 0 &&
+          (c.inflight === undefined || (c.inflight && c.inflight.remaining > 0))
+  }));
+}
+
+async function api(path, token, payload) {
+  const res = await fetch(OPEN_BASE + path, {
+    method: payload ? 'POST' : 'GET',
+    credentials: 'omit', cache: 'no-store',
+    headers: { Accept: 'application/json', Authorization: 'Bearer ' + token,
+               ...(payload ? { 'Content-Type': 'application/json' } : {}) },
+    body: payload ? JSON.stringify(payload) : undefined
+  });
+  if (!res.ok) throw new Error('api' + res.status);
+  return res.json();
+}
+
+async function fetchBatches(token) {
+  const data = await api('/intake/options', token);
+  const batches = [];
+  for (const t of (data.templates || [])) {
+    if (!Array.isArray(t.credentialTypes) || !t.credentialTypes.includes('AGY_REFRESH_TOKEN')) continue;
+    for (const b of (t.batches || [])) {
+      batches.push({
+        templateKey: t.templateKey, templateRevision: t.templateRevision, batchId: b.batchId,
+        channelKey: b.channelKey || t.channelKey || '', channelName: b.channelName || t.channelName || '',
+        label: (t.name || t.templateKey) + ' · ' + (b.name || b.code || b.batchId)
+      });
+    }
+  }
+  return { canCreate: data.quota?.canCreate === true, batches };
+}
+
+function matchBatch(channel, batches) {
+  const exact = batches.filter(b =>
+    (b.channelKey && b.channelKey === channel.key) ||
+    (b.channelName && b.channelName === channel.name));
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return null;
+  const loose = batches.filter(b => !b.channelKey && !b.channelName);
+  return loose.length === 1 ? loose[0] : null;
+}
+
+const SUCCESS = ['success', 'succeeded', 'complete', 'completed', 'done', 'in_pool', 'pooled'];
+const FAILURE = ['failed', 'failure', 'rejected', 'error', 'cancelled', 'canceled', 'invalid'];
+
+async function submitOne(channel) {
+  const { apiToken, queue = [], done = [] } = await session();
+  if (!apiToken || !queue.length) return;
+  const account = queue[0];
+  let batchesInfo;
+  try { batchesInfo = await fetchBatches(apiToken); }
+  catch (e) { await addLog('读取批次失败：' + e.message + '，已暂停自动提交'); await chrome.storage.local.set({ autoSubmit: false }); return; }
+  if (!batchesInfo.canCreate) { await addLog('平台显示暂无录入额度，等待中'); return; }
+  const batch = matchBatch(channel, batchesInfo.batches);
+  if (!batch) {
+    await addLog(channel.name + '找不到唯一匹配批次，已暂停自动提交，请核对批次');
+    await chrome.storage.local.set({ autoSubmit: false });
+    await alertAll('自动上号暂停', channel.name + '找不到唯一匹配批次，请打开插件核对');
+    return;
+  }
+  const clientSubmissionId = 'lx-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  let job;
+  try {
+    job = await api('/intake/jobs', apiToken, {
+      email: account.email, templateKey: batch.templateKey, templateRevision: batch.templateRevision,
+      batchId: batch.batchId, clientSubmissionId,
+      credentialType: 'AGY_REFRESH_TOKEN',
+      antigravityAccount: { email: account.email, refresh_token: account.refresh_token }
+    });
+  } catch (e) {
+    await addLog(mask(account.email) + '提交请求失败：' + e.message + '，未自动重试，已暂停');
+    await chrome.storage.local.set({ autoSubmit: false });
+    await alertAll('自动上号暂停', mask(account.email) + '提交失败，请核对工作台记录，避免重复提交');
+    return;
+  }
+  const item = job.item || job;
+  const jobId = item.jobId;
+  await addLog(mask(account.email) + '已提交到' + channel.name + '，等待入池结果');
+  let state = String(item.state || '').toLowerCase();
+  for (let i = 0; i < 120 && !SUCCESS.includes(state) && !FAILURE.includes(state); i++) {
+    await sleep(5000);
+    try {
+      const r = await api('/intake/jobs/' + jobId, apiToken);
+      const it = r.item || r;
+      state = String(it.state || '').toLowerCase();
+      if (it.verificationUrl) { state = 'verify'; break; }
+    } catch (e) { break; }
+  }
+  const s2 = await session();
+  const q = (s2.queue || []).filter(a => a.email !== account.email);
+  const d = [...(s2.done || []), { email: mask(account.email), state, at: Date.now(), channel: channel.name }];
+  await chrome.storage.session.set({ queue: q, done: d });
+  if (SUCCESS.includes(state)) {
+    await addLog(mask(account.email) + '入池成功，队列还剩' + q.length + '个');
+    await alertAll('上号成功', mask(account.email) + '已入池，队列还剩' + q.length + '个');
+  } else {
+    await addLog(mask(account.email) + '结果为' + (state || '未知') + '，已暂停自动提交');
+    await chrome.storage.local.set({ autoSubmit: false });
+    await alertAll('自动上号暂停', mask(account.email) + '结果为' + (state || '未知') + '，请核对工作台');
+  }
+}
+
+async function renewTokenIfNeeded() {
+  const ses = await chrome.storage.session.get(['apiToken', 'tokenExpiresAt', 'lxCred']);
+  if (!ses.lxCred) return;
+  if (ses.apiToken && ses.tokenExpiresAt && ses.tokenExpiresAt - Date.now() > 5 * 60 * 1000) return;
+  try {
+    const res = await fetch(OPEN_BASE + '/auth/token', {
+      method: 'POST', credentials: 'include', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(ses.lxCred)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.access_token) throw new Error('renew' + res.status);
+    const expiresAt = Date.now() + Math.min(3600, Number(data.expires_in) || 3600) * 1000;
+    await chrome.storage.session.set({ apiToken: data.access_token, tokenExpiresAt: expiresAt });
+    await addLog('Token已自动续期');
+  } catch (e) {
+    await addLog('Token自动续期失败：' + e.message + '，请打开插件重新登录');
+    await alertAll('Token续期失败', '自动上号通行证换新失败，请打开插件重新点登录并获取Token');
+  }
+}
+
+async function check() {
+  await renewTokenIfNeeded();
+  const now = Date.now();
+  const settings = await local();
+  const minGap = Math.max(1, Number(settings.minGap) || 1);
+  let channels;
+  try { channels = await fetchChannels(); }
+  catch (e) {
+    await setStatus({ at: now, state: 'error', channels: [],
+      text: e.message === 'login' ? '量序未登录或登录过期，先在Chrome里登录量序工作台' : '查询失败（' + e.message + '），自动重试中' });
+    return;
+  }
+  const open = channels.filter(c => c.open && c.gap >= minGap);
+  const total = open.reduce((a, c) => a + c.gap, 0);
+  const { queue = [] } = await session();
+  await setStatus({ at: now, state: open.length ? 'open' : 'full', channels,
+    text: (open.length ? '开放：' + open.map(c => c.name + '缺' + c.gap + '个').join('、') : '缺口已满') +
+          '；队列' + queue.length + '个' + (settings.autoSubmit ? '；自动上号开' : '；自动上号关') });
+
+  const newly = open.filter(c => !lastOpen.has(c.name));
+  if (newly.length || (open.length && now - lastNotifyAt >= 5 * 60 * 1000)) {
+    lastNotifyAt = now;
+    const detail = open.map(c => c.name + '缺' + c.gap + '个').join('、');
+    await alertAll('现在可以上号了', '量序缺口开放：' + detail + '，总缺口' + total + '个' +
+      (settings.autoSubmit && queue.length ? '，正在自动提交队列第一个' : '，赶紧上号'));
+  }
+  lastOpen = new Set(open.map(c => c.name));
+
+  if (settings.autoSubmit && open.length && queue.length && !submitting) {
+    submitting = true;
+    try { await submitOne(open[0]); } finally { submitting = false; }
+  }
+}
+
+async function loop() {
+  if (!running) return;
+  await check();
+  timer = setTimeout(loop, 5000);
+}
+function start() {
+  if (running) return;
+  running = true; lastOpen = new Set(); lastNotifyAt = 0;
+  chrome.alarms.create('keepalive', { periodInMinutes: 0.5 });
+  loop();
+}
+function stop() {
+  running = false;
+  if (timer) clearTimeout(timer);
+  chrome.alarms.clear('keepalive');
+}
+
+chrome.alarms.onAlarm.addListener(async () => {
+  const { enabled } = await local();
+  if (enabled && !running) start();
+});
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  (async () => {
+    if (msg.type === 'start') { await chrome.storage.local.set({ enabled: true }); start(); }
+    if (msg.type === 'stop') { await chrome.storage.local.set({ enabled: false }); stop(); await setStatus({ at: Date.now(), state: 'off', text: '监测已停止', channels: [] }); }
+    if (msg.type === 'testBark') await bark('现在可以上号了', '这是测试，收到说明手机提醒是通的');
+    if (msg.type === 'clearLog') await chrome.storage.local.set({ log: [] });
+    sendResponse({ ok: true });
+  })();
+  return true;
+});
+
+chrome.runtime.onStartup.addListener(async () => { if ((await local()).enabled) start(); });
+chrome.runtime.onInstalled.addListener(async () => { if ((await local()).enabled) start(); });

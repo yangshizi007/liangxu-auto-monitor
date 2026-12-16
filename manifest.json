@@ -1,0 +1,23 @@
+{
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "量序缺口提醒"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "description": "每5秒直连量序查缺口，开放时桌面通知并通过Bark大声提醒手机，可选队列自动上号。不存账号密码。",
+  "host_permissions": [
+    "https://agy.bykey.ai/*",
+    "https://api.day.app/*"
+  ],
+  "manifest_version": 3,
+  "minimum_chrome_version": "120",
+  "name": "量序缺口提醒加自动上号（自用）",
+  "permissions": [
+    "storage",
+    "notifications",
+    "alarms"
+  ],
+  "version": "2.0.0"
+}
