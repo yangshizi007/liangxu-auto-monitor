@@ -44,7 +44,8 @@ Station picker, Bark alert toggle, and check interval are all in the settings ar
 
 - **Real-time monitoring**: checks the official API at your chosen interval, no third-party monitor needed
 - **Phone alerts**: Bark critical alerts ring even when your phone is on silent
-- **Automatic submission**: queued accounts are submitted one at a time, each confirmed before the next
+- **Voice alert**: your computer speaks when slots open
+- **Automatic submission**: one at a time, next starts as soon as the platform confirms submission, no waiting for pool results
 - **Token auto-renewal**: log in once and it works all day
 - **No duplicate submissions**: pauses immediately on failure or unclear results, never retries on its own
 - **Station picker**: tick only the stations you want, or leave all unticked for every station

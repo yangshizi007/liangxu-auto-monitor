@@ -46,7 +46,11 @@ function desktop(title, body) {
     title, message: body, priority: 2
   });
 }
-async function alertAll(title, body) { desktop(title, body); await bark(title, body); }
+async function alertAll(title, body) {
+  desktop(title, body);
+  try { chrome.tts.speak(title, { lang: 'zh-CN', rate: 1.1, volume: 1 }); } catch (e) {}
+  await bark(title, body);
+}
 
 async function fetchChannels() {
   const res = await fetch(CHANNELS_URL, {
@@ -104,10 +108,9 @@ function matchBatch(channel, batches) {
 const SUCCESS = ['success', 'succeeded', 'complete', 'completed', 'done', 'in_pool', 'pooled'];
 const FAILURE = ['failed', 'failure', 'rejected', 'error', 'cancelled', 'canceled', 'invalid'];
 
-async function submitOne(channel) {
-  const { apiToken, queue = [], done = [] } = await session();
-  if (!apiToken || !queue.length) return;
-  const account = queue[0];
+async function submitOne(channel, account) {
+  const { apiToken } = await session();
+  if (!apiToken || !account) return;
   let batchesInfo;
   try { batchesInfo = await fetchBatches(apiToken); }
   catch (e) { await addLog('读取批次失败：' + e.message + '，已暂停自动提交'); await chrome.storage.local.set({ autoSubmit: false }); return; }
@@ -143,8 +146,20 @@ async function submitOne(channel) {
   }
   const item = job.item || job;
   const jobId = item.jobId;
-  await addLog(mask(account.email) + '已提交到' + channel.name + '，等待入池结果');
-  let state = String(item.state || '').toLowerCase();
+  // 平台已受理就算提交成功，立刻提交下一个；入池结果后台慢慢查，不挡队列
+  await chrome.storage.session.remove('pendingSubmit');
+  const s2 = await session();
+  const q = (s2.queue || []).filter(a => a.email !== account.email);
+  await chrome.storage.session.set({ queue: q });
+  await addLog(mask(account.email) + '已提交到' + channel.name + '，平台已受理，队列还剩' + q.length + '个');
+  const rec = (await chrome.storage.local.get(['submitRecords'])).submitRecords || [];
+  rec.unshift({ email: mask(account.email), channel: channel.name, at: Date.now(), state: 'submitted' });
+  await chrome.storage.local.set({ submitRecords: rec.slice(0, 200) });
+  trackJob(apiToken, jobId, account.email).catch(() => {});
+}
+
+async function trackJob(apiToken, jobId, email) {
+  let state = '';
   for (let i = 0; i < 120 && !SUCCESS.includes(state) && !FAILURE.includes(state); i++) {
     await sleep(5000);
     try {
@@ -154,18 +169,16 @@ async function submitOne(channel) {
       if (it.verificationUrl) { state = 'verify'; break; }
     } catch (e) { break; }
   }
-  await chrome.storage.session.remove('pendingSubmit');
-  const s2 = await session();
-  const q = (s2.queue || []).filter(a => a.email !== account.email);
-  const d = [...(s2.done || []), { email: mask(account.email), state, at: Date.now(), channel: channel.name }];
-  await chrome.storage.session.set({ queue: q, done: d });
+  const rec2 = (await chrome.storage.local.get(['submitRecords'])).submitRecords || [];
+  const hit = rec2.find(r => r.email === mask(email) && r.state === 'submitted');
+  if (hit) { hit.state = SUCCESS.includes(state) ? 'success' : state || 'unknown'; hit.doneAt = Date.now(); }
+  await chrome.storage.local.set({ submitRecords: rec2 });
   if (SUCCESS.includes(state)) {
-    await addLog(mask(account.email) + '入池成功，队列还剩' + q.length + '个');
-    await alertAll('上号成功', mask(account.email) + '已入池，队列还剩' + q.length + '个');
-  } else {
-    await addLog(mask(account.email) + '结果为' + (state || '未知') + '，已暂停自动提交');
-    await chrome.storage.local.set({ autoSubmit: false });
-    await alertAll('自动上号暂停', mask(account.email) + '结果为' + (state || '未知') + '，请核对工作台');
+    await addLog(mask(email) + '入池成功');
+    await alertAll('上号成功', mask(email) + '已入池');
+  } else if (state) {
+    await addLog(mask(email) + '入池结果为' + state + '，请核对工作台');
+    await alertAll('入池结果异常', mask(email) + '结果为' + state + '，请核对工作台');
   }
 }
 
@@ -241,8 +254,12 @@ async function check() {
 
   if (settings.autoSubmit && open.length && queue.length && !submitting) {
     submitting = true;
-    // 不阻塞监测循环，提交在后台跑，缺口监测照常进行
-    submitOne(open[0]).catch(() => {}).finally(() => { submitting = false; });
+    // 一次上一个，平台返回上号完成就自动上下一个，不等入池结果，你给多少上多少
+    (async () => {
+      for (const account of queue) {
+        await submitOne(open[0], account).catch(() => {});
+      }
+    })().finally(() => { submitting = false; });
   }
 }
 

@@ -70,7 +70,8 @@ async function refresh() {
   statusEl.className = st && st.state === 'open' ? 'open' : st && st.state === 'full' ? 'full' : '';
   const q = ses.queue || [];
   const hist = (await chrome.storage.local.get(['history'])).history || [];
-  $('stats').textContent = computeStats(hist);
+  const records = (await chrome.storage.local.get(['submitRecords'])).submitRecords || [];
+  $('stats').textContent = computeStats(hist) + '\n\n' + computeRecords(records);
   logEl.textContent = '队列剩余' + q.length + '个\n' +
     (s.log || []).map(l => new Date(l.at).toLocaleTimeString('zh-CN', { hour12: false }) + ' ' + l.text).join('\n');
 }
@@ -157,4 +158,15 @@ function computeStats(hist) {
   if (!last) return '缺口记录：还没等到开放；今日开放0次';
   const mins = Math.max(1, Math.round((last.end - last.start) / 60000));
   return '缺口记录：上次开放' + fmt(last.start) + '，缺' + last.maxGap + '个，持续约' + mins + '分钟结束；今日开放' + opensToday + '次';
+}
+
+
+function computeRecords(records) {
+  if (!records.length) return '上号记录：还没有提交记录';
+  const fmt = t => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const ok = records.filter(r => r.state === 'success').length;
+  const lines = records.slice(0, 8).map(r =>
+    fmt(r.at) + ' ' + r.email + ' ' + r.channel + ' ' +
+    (r.state === 'success' ? '入池成功' : r.state === 'submitted' ? '已提交待确认' : '结果' + r.state));
+  return '上号记录 · 成功' + ok + '个\n' + lines.join('\n');
 }
