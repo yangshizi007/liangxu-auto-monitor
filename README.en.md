@@ -4,7 +4,7 @@
 
 A Chrome extension for Liangxu slot monitoring and automatic account submission
 
-Checks the official API every 5 seconds · Loud phone alerts when slots open · Queued accounts submitted automatically
+Adjustable check interval · Loud phone alerts when slots open · Queued accounts submitted automatically
 
 [中文](README.md) | [English](README.en.md)
 
@@ -24,9 +24,25 @@ Slots on Liangxu open for only a short time, and manual refreshing rarely catche
 
 The status bar turns green when slots open, with queue and log at a glance.
 
+<div align="center">
+<img src="assets/status-open.svg" width="560" alt="Green status bar when slots open">
+</div>
+
+When slots are full, the status bar turns red and the extension keeps waiting.
+
+<div align="center">
+<img src="assets/status-full.svg" width="560" alt="Red status bar when slots are full">
+</div>
+
+Station picker, Bark alert toggle, and check interval are all in the settings area.
+
+<div align="center">
+<img src="assets/settings.svg" width="520" alt="Station picker and interval settings">
+</div>
+
 ## Features
 
-- **Real-time monitoring**: checks the official API every 5 seconds, no third-party monitor needed
+- **Real-time monitoring**: checks the official API at your chosen interval, no third-party monitor needed
 - **Phone alerts**: Bark critical alerts ring even when your phone is on silent
 - **Automatic submission**: queued accounts are submitted one at a time, each confirmed before the next
 - **Token auto-renewal**: log in once and it works all day

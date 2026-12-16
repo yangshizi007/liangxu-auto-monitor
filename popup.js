@@ -67,7 +67,7 @@ async function refresh() {
   statusEl.textContent = st
     ? st.text + '（' + new Date(st.at).toLocaleTimeString('zh-CN', { hour12: false }) + '）'
     : '还没开始监测';
-  statusEl.className = st && st.state === 'open' ? 'open' : '';
+  statusEl.className = st && st.state === 'open' ? 'open' : st && st.state === 'full' ? 'full' : '';
   const q = ses.queue || [];
   logEl.textContent = '队列剩余' + q.length + '个\n' +
     (s.log || []).map(l => new Date(l.at).toLocaleTimeString('zh-CN', { hour12: false }) + ' ' + l.text).join('\n');
