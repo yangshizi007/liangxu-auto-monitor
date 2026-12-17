@@ -107,8 +107,13 @@ $('getToken').addEventListener('click', async () => {
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ username, password })
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.access_token) throw new Error('登录失败，检查用户名密码，或先在网页登录量序过验证');
+    const text = await res.text();
+    let data = {};
+    try { data = JSON.parse(text); } catch {}
+    if (!res.ok || !data.access_token) {
+      const detail = data.message || data.error || data.detail || text.slice(0, 120) || '无返回内容';
+      throw new Error('登录失败，状态码' + res.status + '，服务器返回：' + detail + '。先在网页登录量序确认账号密码和验证状态');
+    }
     tokenEl.value = data.access_token;
     const expiresAt = Date.now() + Math.min(3600, Number(data.expires_in) || 3600) * 1000;
     await chrome.storage.session.set({ apiToken: data.access_token, tokenExpiresAt: expiresAt, lxCred: { username, password } });
