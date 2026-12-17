@@ -1,3 +1,24 @@
+
+// Cloudflare会拦扩展后台的直接请求，所以借量序网页标签页同源发请求
+async function pageFetch(url, options) {
+  const tabs = await chrome.tabs.query({ url: 'https://agy.bykey.ai/*' });
+  if (!tabs.length) {
+    throw new Error('login');
+  }
+  const results = await chrome.scripting.executeScript({
+    target: { tabId: tabs[0].id },
+    world: 'MAIN',
+    args: [url, options || {}],
+    func: async (u, o) => {
+      const res = await fetch(u, { ...o, credentials: 'include', cache: 'no-store' });
+      return { status: res.status, ok: res.ok, text: await res.text() };
+    }
+  });
+  const r = results && results[0] && results[0].result;
+  if (!r) throw new Error('量序网页没有响应，刷新量序页面后再试');
+  return { status: r.status, ok: r.ok, text: async () => r.text, json: async () => JSON.parse(r.text) };
+}
+
 const CHANNELS_URL = 'https://agy.bykey.ai/api/intake/options';
 const OPEN_BASE = 'https://agy.bykey.ai/open/v1';
 let running = false;
@@ -57,7 +78,7 @@ async function alertAll(title, body) {
 }
 
 async function fetchChannels() {
-  const res = await fetch(CHANNELS_URL, {
+  const res = await pageFetch(CHANNELS_URL, {
     method: 'GET', credentials: 'include', cache: 'no-store', headers: { Accept: 'application/json' }
   });
   if (res.status === 401 || res.status === 403) throw new Error('login');
@@ -72,7 +93,7 @@ async function fetchChannels() {
 }
 
 async function api(path, token, payload) {
-  const res = await fetch(OPEN_BASE + path, {
+  const res = await pageFetch(OPEN_BASE + path, {
     method: payload ? 'POST' : 'GET',
     credentials: 'omit', cache: 'no-store',
     headers: { Accept: 'application/json', Authorization: 'Bearer ' + token,
@@ -163,7 +184,7 @@ async function submitOne(channel, account) {
   await chrome.storage.session.remove('pendingSubmit');
   await addLog(mask(account.email) + '已提交到' + channel.name + '，平台已受理，队列还剩' + q.length + '个');
   const rec = (await chrome.storage.local.get(['submitRecords'])).submitRecords || [];
-  rec.unshift({ email: mask(account.email), channel: channel.name, at: Date.now(), state: 'submitted' });
+  rec.unshift({ email: mask(account.email), channel: channel.name, at: Date.now(), state: 'submitted', jobId });
   await chrome.storage.local.set({ submitRecords: rec.slice(0, 200) });
   trackJob(apiToken, jobId, account.email).catch(() => {});
 }
@@ -180,18 +201,23 @@ async function trackJob(apiToken, jobId, email) {
     } catch (e) { break; }
   }
   const rec2 = (await chrome.storage.local.get(['submitRecords'])).submitRecords || [];
-  const hit = rec2.find(r => r.email === mask(email) && r.state === 'submitted');
+  const hit = rec2.find(r => r.jobId === jobId && r.state === 'submitted') ||
+              rec2.find(r => r.email === mask(email) && r.state === 'submitted');
   if (hit) { hit.state = SUCCESS.includes(state) ? 'success' : state || 'unknown'; hit.doneAt = Date.now(); }
   await chrome.storage.local.set({ submitRecords: rec2 });
   if (SUCCESS.includes(state)) {
     await addLog(mask(email) + '入池成功');
     await alertAll('上号成功', mask(email) + '已入池');
-  } else if (state) {
+  } else if (FAILURE.includes(state)) {
+    // 只有平台明确说失败才解除去重；还在处理中、待验证、查不到结果都不解除，防止重复提交
     const hashes = (await chrome.storage.local.get(['submittedHashes'])).submittedHashes || [];
     const hh = await emailHash(email);
     await chrome.storage.local.set({ submittedHashes: hashes.filter(x => x !== hh) });
-    await addLog(mask(email) + '入池结果为' + state + '，已解除去重，可重新提交');
-    await alertAll('入池结果异常', mask(email) + '结果为' + state + '，请核对工作台');
+    await addLog(mask(email) + '入池明确失败（' + state + '），已解除去重，可重新提交');
+    await alertAll('入池失败', mask(email) + '平台明确返回失败，可以重新提交');
+  } else {
+    await addLog(mask(email) + '入池结果还没定（' + (state || '查不到') + '），不解除去重，先去工作台核对，不要重复提交');
+    await alertAll('入池待核对', mask(email) + '结果还没定，请去工作台核对，不要重复提交');
   }
 }
 
@@ -200,7 +226,7 @@ async function renewTokenIfNeeded() {
   if (!ses.lxCred) return;
   if (ses.apiToken && ses.tokenExpiresAt && ses.tokenExpiresAt - Date.now() > 5 * 60 * 1000) return;
   try {
-    const res = await fetch(OPEN_BASE + '/auth/token', {
+    const res = await pageFetch(OPEN_BASE + '/auth/token', {
       method: 'POST', credentials: 'include', cache: 'no-store',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(ses.lxCred)
@@ -220,14 +246,21 @@ async function recordHistory(channels) {
   const { history = [] } = await chrome.storage.local.get(['history']);
   const now = Date.now();
   const lastRec = history[history.length - 1];
-  const rec = { at: now, lastSeen: now, stations: channels.map(c => ({ name: c.name, gap: c.gap, open: c.open })) };
-  if (lastRec && JSON.stringify(lastRec.stations) === JSON.stringify(rec.stations)) {
+  const stations = channels.map(c => ({ name: c.name, gap: c.gap, open: c.open }));
+  // 只在开放的站点组合变化时新增一条；组合不变时只更新最后观测时间和各站最大缺口
+  const sig = s => s.filter(x => x.open).map(x => x.name).sort().join('|');
+  if (lastRec && sig(lastRec.stations) === sig(stations) &&
+      lastRec.stations.length === stations.length) {
     lastRec.lastSeen = now;
+    for (const s of stations) {
+      const old = lastRec.stations.find(x => x.name === s.name);
+      if (old) old.gap = Math.max(old.gap || 0, s.gap || 0);
+    }
   } else {
-    history.push(rec);
+    history.push({ at: now, lastSeen: now, stations });
   }
   const cutoff = now - 7 * 24 * 3600 * 1000;
-  await chrome.storage.local.set({ history: history.filter(h => h.at >= cutoff).slice(-20000) });
+  await chrome.storage.local.set({ history: history.filter(h => (h.lastSeen || h.at) >= cutoff) });
 }
 
 async function check() {
@@ -283,9 +316,12 @@ async function check() {
         }
         let fresh;
         try { fresh = await fetchChannels(); } catch (e) { break; }
-        const ch = fresh.find(c => c.name === open[0].name);
-        if (!ch || !ch.open || ch.gap < 1) {
-          await addLog('缺口已满，停止上号，剩余账号留在队列等下次开放');
+        const sel = Array.isArray(cur.selectedStations) ? cur.selectedStations : [];
+        const minG = Math.max(1, Number(cur.minGap) || 1);
+        // 勾了几个站就看几个站，第一个站满了自动换下一个还开着的站
+        const ch = fresh.find(c => c.open && c.gap >= minG && (!sel.length || sel.includes(c.name)));
+        if (!ch) {
+          await addLog('勾选的站点缺口已满，停止上号，剩余账号留在队列等下次开放');
           break;
         }
         await submitOne(ch, account).catch(() => {});

@@ -15,10 +15,12 @@
   "minimum_chrome_version": "120",
   "name": "量序缺口提醒加自动上号（自用）",
   "permissions": [
-    "storage",
-    "notifications",
     "alarms",
+    "notifications",
+    "scripting",
+    "storage",
+    "tabs",
     "tts"
   ],
-  "version": "2.0.0"
+  "version": "2.1.1"
 }

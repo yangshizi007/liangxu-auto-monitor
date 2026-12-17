@@ -1,3 +1,25 @@
+
+// Cloudflare会拦扩展后台的直接请求，所以借量序网页标签页同源发请求
+async function pageFetch(url, options) {
+  const tabs = await chrome.tabs.query({ url: 'https://agy.bykey.ai/*' });
+  if (!tabs.length) {
+    await chrome.tabs.create({ url: 'https://agy.bykey.ai/' });
+    throw new Error('已打开量序网页，先在网页登录并过验证，再回来点一次');
+  }
+  const results = await chrome.scripting.executeScript({
+    target: { tabId: tabs[0].id },
+    world: 'MAIN',
+    args: [url, options || {}],
+    func: async (u, o) => {
+      const res = await fetch(u, { ...o, credentials: 'include', cache: 'no-store' });
+      return { status: res.status, ok: res.ok, text: await res.text() };
+    }
+  });
+  const r = results && results[0] && results[0].result;
+  if (!r) throw new Error('量序网页没有响应，刷新量序页面后再试');
+  return { status: r.status, ok: r.ok, text: async () => r.text, json: async () => JSON.parse(r.text) };
+}
+
 const $ = id => document.getElementById(id);
 const statusEl = $('status'), keyEl = $('barkKey'), tokenEl = $('apiToken'),
       queueEl = $('queueText'), autoEl = $('autoSubmit'), minGapEl = $('minGap'),
@@ -102,7 +124,7 @@ $('getToken').addEventListener('click', async () => {
   if (!username || !password) { alert('先填量序用户名和密码'); return; }
   $('getToken').textContent = '登录中';
   try {
-    const res = await fetch('https://agy.bykey.ai/open/v1/auth/token', {
+    const res = await pageFetch('https://agy.bykey.ai/open/v1/auth/token', {
       method: 'POST', credentials: 'include', cache: 'no-store',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ username, password })
